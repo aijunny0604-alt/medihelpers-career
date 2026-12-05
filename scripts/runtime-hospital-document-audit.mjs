@@ -17,7 +17,7 @@ class Statement {
 const DB={prepare:sql=>new Statement(sql),batch:async statements=>{sqlite.exec('BEGIN');try{const results=[];for(const s of statements){if(/^\s*(SELECT|PRAGMA)/i.test(s.sql))results.push(await s.all());else results.push(await s.run());}sqlite.exec('COMMIT');return results;}catch(e){sqlite.exec('ROLLBACK');throw e;}},exec:async sql=>sqlite.exec(sql)};
 // D1 executes a batch without interleaving another request's transaction.
 DB.batch=async statements=>{sqlite.exec('BEGIN');try{const result=statements.map(s=>{const stmt=sqlite.prepare(s.sql);if(/^\s*(SELECT|PRAGMA)/i.test(s.sql))return {results:stmt.all(...s.args),success:true};const r=stmt.run(...s.args);return{success:true,meta:{changes:Number(r.changes)}};});sqlite.exec('COMMIT');return result;}catch(e){sqlite.exec('ROLLBACK');sqlErrors.push(e.message);throw e;}};
-const env={DB,ACCOUNT_HASH_SECRET:'audit-only-secret-never-used-outside-local-20260909',ADMIN_EMAILS:'admin@medihelpers.co.kr',SIGNUP_ENABLED:'true',LEGAL_DOCUMENT_STATUS:'approved',TEST_ACCOUNT_SWITCH_ENABLED:'true'};
+const env={DB,ACCOUNT_HASH_SECRET:'audit-only-secret-never-used-outside-local-20260909',ADMIN_SIGNUP_ENABLED:'true',ADMIN_EMAILS:'admin@medihelpers.co.kr',SIGNUP_ENABLED:'true',LEGAL_DOCUMENT_STATUS:'approved',TEST_ACCOUNT_SWITCH_ENABLED:'true'};
 const output=[];
 async function call(path,role='',body,method=body?'POST':'GET') {
  // Every scenario supplies its own consent fields; this helper never adds consent.
@@ -41,7 +41,7 @@ env.BACKUPS={
 for(const role of ['doctor','hospital','admin']) {const r=await call('/api/auth/test-switch','',{key:role});cookies[role]=r.cookie;record('fresh session '+role,r.status,200);}
 const base={role:'hospital',email:'certificate@example.invalid',password:'Audit-document-2026!',displayName:'가상 담당자',phone:'01000000000',hospitalName:'서류 검수 가상 병원',representativeName:'가상 대표',businessNumber:'0000000000',address:'부산 검수용 주소',termsAccepted:true,privacyAcknowledged:true,ageConfirmed:true,privacyVersion:PRIVACY_FORM_VERSION};
 async function register(overrides={}) {
- const form=new FormData();form.append('payload',JSON.stringify({...base,...overrides}));form.append('businessDocument',new Blob(['%PDF-1.4\nSynthetic audit only'],{type:'application/pdf'}),'synthetic.pdf');
+ const form=new FormData();form.append('payload',JSON.stringify({...base,...overrides}));form.append('businessDocument',new Blob(['%PDF-1.4\nSynthetic audit only\n%%EOF'],{type:'application/pdf'}),'synthetic.pdf');
  const response=await worker.fetch(new Request('https://audit.local/api/auth/register',{method:'POST',headers:{origin:'https://audit.local'},body:form}),env,{});
  return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
 }

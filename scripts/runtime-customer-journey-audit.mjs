@@ -22,7 +22,7 @@ const DB={prepare:sql=>new Statement(sql),exec:async sql=>db.exec(sql),batch:asy
  db.exec('BEGIN');try{const result=list.map(s=>{const p=db.prepare(s.sql);return /^\s*(SELECT|PRAGMA)/i.test(s.sql)?{results:p.all(...s.args),success:true}:{success:true,meta:{changes:Number(p.run(...s.args).changes)}};});db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}
 }};
 const config=JSON.parse(await readFile(new URL('../deploy/cloudflare.live-with-legacy-replies.json',import.meta.url),'utf8'));
-const env={...config.vars,DB,D1_UPLOADS_ENABLED:'true',ACCOUNT_HASH_SECRET:'customer-journey-isolated-secret-at-least-32',ADMIN_EMAILS:'journey-admin@example.invalid',INICIS_MID:'UPmedihelp',INICIS_SIGN_KEY:'synthetic-sign-key',INICIS_MOBILE_HASH_KEY:'synthetic-mobile-key'};
+const env={...config.vars,DB,D1_UPLOADS_ENABLED:'true',ACCOUNT_HASH_SECRET:'customer-journey-isolated-secret-at-least-32',ADMIN_SIGNUP_ENABLED:'true',ADMIN_EMAILS:'journey-admin@example.invalid',INICIS_MID:'UPmedihelp',INICIS_SIGN_KEY:'synthetic-sign-key',INICIS_MOBILE_HASH_KEY:'synthetic-mobile-key'};
 let origin=env.SITE_ORIGIN;
 const cookies={},checks=[];
 const one=(sql,...args)=>db.prepare(sql).get(...args);

@@ -2,7 +2,8 @@ const isSafeInternalPath = (value) => (
   typeof value === 'string'
   && value.startsWith('/')
   && !value.startsWith('//')
-  && !/[\\\r\n]/.test(value)
+  // 탭 등 제어문자·공백이 섞이면 브라우저가 '//외부주소'로 해석할 수 있어 거부한다.
+  && !/[\\\u0000- \u007f]/.test(value)
 );
 
 const isAuthPage = (value) => {

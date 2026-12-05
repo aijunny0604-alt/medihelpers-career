@@ -17,7 +17,7 @@ const DB={prepare:sql=>new Statement(sql),exec:async sql=>db.exec(sql),batch:asy
  db.exec('BEGIN');try{const rows=[];for(const s of statements)rows.push(/^\s*(SELECT|PRAGMA)/i.test(s.sql)?await s.all():await s.run());db.exec('COMMIT');return rows;}catch(e){db.exec('ROLLBACK');throw e;}
 }};
 const deployment=JSON.parse(await readFile(new URL('../deploy/cloudflare.live-with-legacy-replies.json',import.meta.url),'utf8'));
-const env={...deployment.vars,DB,ACCOUNT_HASH_SECRET:'admin-capabilities-isolated-secret-at-least-32',ADMIN_EMAILS:'admin@medihelpers.co.kr',INICIS_MID:'UPmedihelp',INICIS_SIGN_KEY:'synthetic-sign-key',INICIS_MOBILE_HASH_KEY:'synthetic-mobile-key'};
+const env={...deployment.vars,DB,ACCOUNT_HASH_SECRET:'admin-capabilities-isolated-secret-at-least-32',ADMIN_SIGNUP_ENABLED:'true',ADMIN_EMAILS:'admin@medihelpers.co.kr',INICIS_MID:'UPmedihelp',INICIS_SIGN_KEY:'synthetic-sign-key',INICIS_MOBILE_HASH_KEY:'synthetic-mobile-key'};
 const origin=env.SITE_ORIGIN,cookies={},checks=[];
 const check=(name,actual,expected)=>checks.push({name,actual,expected,pass:actual===expected});
 const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -36,7 +36,7 @@ try{
  for(const role of Object.keys(emails)){
   await call('/api/auth/test-switch','',{key:role},'POST',{...env,TEST_ACCOUNT_SWITCH_ENABLED:'true'});
   // Discard bootstrap cookies: validate password login without any existing session.
-  const login=await call('/api/auth/login','',{email:emails[role],password:'medihelpers1234'});
+  const login=await call('/api/auth/login','',{email:emails[role],password:'medihelpers1234'},'POST',{...env,TEST_ACCOUNT_SWITCH_ENABLED:'true'});
   check(role+' fresh login',login.status,200);check(role+' admin claim',login.data.isAdmin,role==='admin');cookies[role]=login.cookie;
   ids[role]=one('SELECT account_id id FROM auth_credentials WHERE email_normalized=?',emails[role]).id;
   check(role+' admin console',(await call('/api/admin-console',role)).status,role==='admin'?200:403);

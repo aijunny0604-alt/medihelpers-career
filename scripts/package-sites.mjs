@@ -255,7 +255,8 @@ function signupEnabled(env) {
   return approvedCopyEmbedded && accountSecretReady && env.SIGNUP_ENABLED === 'true' && ['published', 'approved'].includes(env.LEGAL_DOCUMENT_STATUS);
 }
 function testAccountSwitchEnabled(env) {
-  return !env || env.TEST_ACCOUNT_SWITCH_ENABLED !== 'false';
+  // [보안] 설정값이 없으면 꺼진 것으로 본다. 명시적으로 'true'일 때만 테스트 계정을 쓴다.
+  return Boolean(env) && env.TEST_ACCOUNT_SWITCH_ENABLED === 'true';
 }
 const authCookieName = 'mh_session';
 const authSessionSeconds = 60 * 60 * 24 * 7;
@@ -1242,6 +1243,8 @@ async function authApi(request, env, pathname, ctx) {
   if (pathname === '/api/auth/login' ? !loginInputValid : (!email || !validPassword(password))) return json({ error:'로그인 정보를 확인해주세요. 새 비밀번호는 영문·숫자를 포함한 8자 이상이어야 합니다.' }, 400);
 
   if (pathname === '/api/auth/login') {
+    // [보안] 테스트 전환이 꺼진 환경에서는 DB에 남은 테스트 계정의 고정 비밀번호 로그인을 거부한다.
+    if (!testAccountSwitchEnabled(env) && password === testAccountPassword && Object.values(testAccountDefinitions).some(definition => definition.email === email)) return json({ error:'이메일·아이디 또는 비밀번호가 올바르지 않습니다.' }, 401);
     // Email-shaped input is never resolved as a legacy alias, so aliases cannot shadow an email login.
     // Legacy aliases remain import-only; native IDs have a separate collision-protected table.
     const credential = await env.DB.prepare("SELECT c.account_id AS accountId, COALESCE(ci.email,c.email_normalized) AS email, c.email_normalized AS principal, c.password_hash AS passwordHash, c.password_salt AS passwordSalt, c.password_iterations AS passwordIterations, c.failed_attempts AS failedAttempts, c.locked_until AS lockedUntil, a.role, COALESCE(ap.status,'active') AS status, COALESCE(ap.verification_status,'unverified') AS verificationStatus FROM auth_credentials c JOIN accounts a ON a.id=c.account_id LEFT JOIN account_contact_identities ci ON ci.account_id=c.account_id LEFT JOIN account_admin_profiles ap ON ap.account_id=a.id WHERE " + (email ? "c.email_normalized=?" : "c.account_id=(SELECT account_id FROM auth_login_aliases WHERE login_id=? AND source='rankup' UNION ALL SELECT account_id FROM auth_usernames WHERE login_id=?)") + " LIMIT 1").bind(...(email ? [email] : [loginId, loginId])).first();
@@ -1293,6 +1296,9 @@ async function authApi(request, env, pathname, ctx) {
 
   if (pathname === '/api/auth/register') {
     if (!signupEnabled(env)) return json({ error:'회원가입 운영 설정이 아직 완료되지 않았습니다.' }, 503);
+    // [보안] 이메일 소유 확인이 없으므로 관리자 이메일은 공개 가입으로 만들 수 없다.
+    // 운영자가 ADMIN_SIGNUP_ENABLED='true'를 잠시 켠 동안에만 관리자 계정을 만든다.
+    if (isAdminEmail(email, env) && env.ADMIN_SIGNUP_ENABLED !== 'true') return json({ error:'이 이메일로는 가입할 수 없습니다. 다른 이메일을 입력해주세요.' }, 403);
     if (body.privacyVersion !== PRIVACY_FORM_VERSION) return json({ error:'최신 개인정보 처리 안내를 확인한 뒤 다시 가입해주세요.' }, 400);
     const optionalProfileFields = ['specialty','birthYear','gender','institutionType','hospitalRole','department','addressDetail','website','fax'];
     if (body.optionalPrivacyConsent !== true) {
@@ -1334,6 +1340,11 @@ async function authApi(request, env, pathname, ctx) {
     const key = await userKey(email, env.ACCOUNT_HASH_SECRET);
     let account = await env.DB.prepare('SELECT id, role, created_at AS createdAt FROM accounts WHERE user_key=?').bind(key).first();
     let createdAccount = false;
+    // [보안] 결제 기록 보관을 위해 남겨 둔 탈퇴 계정은 같은 이메일로 다시 가입해 이어받을 수 없다.
+    if (account) {
+      const retained = await env.DB.prepare("SELECT status FROM account_admin_profiles WHERE account_id=?").bind(account.id).first();
+      if (retained?.status === 'withdrawn') return json({ error:'탈퇴 처리된 계정입니다. 재가입은 고객센터로 문의해주세요.', code:'REJOIN_BLOCKED' }, 403);
+    }
     if (!account) {
       const withdrawn = await env.DB.prepare("SELECT (julianday('now') - julianday(withdrawn_at)) AS days FROM withdrawn_members WHERE user_key=?").bind(key).first();
       if (withdrawn && Number(withdrawn.days) < 30) {
@@ -1374,7 +1385,9 @@ async function authApi(request, env, pathname, ctx) {
       const bytes = await businessDocument.arrayBuffer();
       const view = new Uint8Array(bytes);
       const type = String(businessDocument.type || '').toLowerCase();
-      const signatureOk = type === 'application/pdf' ? String.fromCharCode(...view.slice(0,5)) === '%PDF-' : type === 'image/jpeg' ? view[0] === 0xff && view[1] === 0xd8 : type === 'image/png' ? view[0] === 0x89 && view[1] === 0x50 && view[2] === 0x4e && view[3] === 0x47 : type === 'image/webp' ? String.fromCharCode(...view.slice(0,4)) === 'RIFF' && String.fromCharCode(...view.slice(8,12)) === 'WEBP' : false;
+      // PDF는 머리말뿐 아니라 파일 끝의 종료 표식까지 확인한다(앞 5바이트만 붙인 가짜 파일 차단).
+      const pdfTrailerOk = () => String.fromCharCode(...view.slice(Math.max(0, view.length - 2048))).includes('%%EOF');
+      const signatureOk = type === 'application/pdf' ? String.fromCharCode(...view.slice(0,5)) === '%PDF-' && pdfTrailerOk() : type === 'image/jpeg' ? view[0] === 0xff && view[1] === 0xd8 : type === 'image/png' ? view[0] === 0x89 && view[1] === 0x50 && view[2] === 0x4e && view[3] === 0x47 : type === 'image/webp' ? String.fromCharCode(...view.slice(0,4)) === 'RIFF' && String.fromCharCode(...view.slice(8,12)) === 'WEBP' : false;
       if (!signatureOk) {
         if (createdAccount) try { await env.DB.prepare('DELETE FROM accounts WHERE id=?').bind(account.id).run(); } catch {}
         return json({ error:'파일 내용과 확장자가 일치하지 않습니다. 원본 사업자등록증 파일을 다시 선택해주세요.' }, 400);
@@ -2680,6 +2693,8 @@ async function paymentOrderApi(request, env) {
   const paymentMethod = ['card','transfer'].includes(body.paymentMethod) ? body.paymentMethod : 'card';
   if ((env.PAYMENT_LIVE === 'true' || env.INICIS_MID || env.INICIS_SIGN_KEY) && paymentMethod !== 'card') return json({error:'현재 이니시스 연동은 카드 결제만 지원합니다. 카드 결제를 선택해주세요.',code:'PG_METHOD_UNSUPPORTED'},400);
   const metadata = body.metadata && typeof body.metadata === 'object' ? { ...body.metadata } : {};
+  // [보안] 주문과 콘텐츠의 연결 값은 서버만 정한다. 화면에서 보낸 값은 버린다.
+  delete metadata.contentRecordId; delete metadata.renewalContentId; delete metadata.exposure;
   let renewalContent = null;
   if (body.renewContentId) {
     if (product.type !== 'doctor_ad') return json({error:'공고 상품을 확인해주세요.'},400);

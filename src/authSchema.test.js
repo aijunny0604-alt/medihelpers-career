@@ -29,7 +29,7 @@ test('배포 서버는 보안 쿠키와 PBKDF2를 사용하고 OpenAI 로그인 
   assert.match(serverSource, /x-mh-session-fallback/);
   assert.match(serverSource, /pathname === '\/api\/auth\/test-switch'/);
   assert.match(serverSource, /createTestAccountSession\(env, body\.key\)/);
-  assert.match(serverSource, /TEST_ACCOUNT_SWITCH_ENABLED !== 'false'/);
+  assert.match(serverSource, /TEST_ACCOUNT_SWITCH_ENABLED === 'true'/);
   assert.match(serverSource, /testAccountsEnabled:testAccountSwitchEnabled\(env\)/);
   assert.match(accountSource, /window\.location\.replace\(target\)/);
   assert.match(mainSource, /const onAuthChanged = \(event\) =>/);
