@@ -909,7 +909,7 @@ export function WithdrawSection({ onDeleted }) {
             <div className="account-withdraw-item delete"><small>즉시 삭제</small><p>이름·연락처·이메일·소속 등 회원 개인정보와 동의 기록. 등록한 이력서·프로필은 공개가 중단되고 파기됩니다.</p></div>
             <div className="account-withdraw-item keep"><small>법령상 분리 보관</small><p>결제·거래·계약 및 청약철회에 관한 기록은 「전자상거래 등에서의 소비자보호에 관한 법률」에 따라 <b>5년간</b> 다른 정보와 분리해 보관 후 파기합니다.</p></div>
           </div>
-          <p className="account-withdraw-note">보유·파기 기준은 <a href={withBase('/privacy')} target="_blank" rel="noreferrer">개인정보처리방침</a>과 <a href={withBase('/withdrawal')} target="_blank" rel="noreferrer">회원 탈퇴 약관</a>을 따릅니다. 진행 중인 결제·상담·채용 건이 있으면 종료 후 처리될 수 있습니다.</p>
+          <p className="account-withdraw-note">보유·파기 기준은 <a href={withBase('/privacy')} target="_blank" rel="noreferrer">개인정보처리방침</a>과 <a href={withBase('/withdrawal')} target="_blank" rel="noreferrer">회원 탈퇴 약관</a>을 따릅니다. 진행 중인 결제·상담·채용 건이 있으면 종료 후 처리될 수 있습니다. 탈퇴 전에 병원에 이미 제출한 지원서(이름·연락처·이력서 사본)는 해당 병원의 채용 검토를 위해 남으며, 삭제를 원하면 탈퇴 전에 고객센터로 요청해 주세요.</p>
           <label className="account-withdraw-consent"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /><span>위 안내를 확인했으며, 회원 탈퇴 및 개인정보 삭제에 동의합니다.</span></label>
           {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           <div className="account-withdraw-actions">
