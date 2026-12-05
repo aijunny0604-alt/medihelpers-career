@@ -1565,7 +1565,8 @@ async function accountApi(request, env, ctx) {
     return json({ signupEnabled: enabled, testAccountsEnabled:testAccountSwitchEnabled(env), signedIn: true, account: row || null, identity:publicIdentity(identity), isAdmin, profile:profile || null, registrationProfile:registrationProfile || null, hospitalProfile:hospitalProfile || null, email: identity.email, welcomeEmailAvailable, adminSignupEmailAvailable });
   }
   if (!sameOrigin(request)) return json({ error: '허용되지 않은 요청입니다.' }, 403);
-  if (!enabled) return json({ error: '회원가입은 법무 검토 완료 후 열립니다.' }, 503);
+  // 가입을 닫아 둔 상태에서도 기존 회원의 탈퇴(DELETE)는 막지 않는다.
+  if (!enabled && request.method !== 'DELETE') return json({ error: '회원가입은 법무 검토 완료 후 열립니다.' }, 503);
   if (!identity) return json({ error: '계정 인증이 필요합니다.' }, 401);
   try { await ensureAccountSchema(env); await ensureMemberCenterSchema(env); await ensureCommerceSchema(env); } catch { return json({ error: '회원 데이터 저장소를 사용할 수 없습니다.' }, 503); }
   const key = identityKey(identity);
@@ -1830,11 +1831,11 @@ async function memberCenterApi(request, env) {
         "FROM candidate_submissions s JOIN recruitment_cases c ON c.id = s.case_id JOIN consultation_requests cr ON cr.id = c.consultation_id " +
         "WHERE (json_extract(cr.payload_json,'$.ownerAccountId')=? OR (json_extract(cr.payload_json,'$.ownerAccountId') IS NULL AND lower(cr.email)=?)) AND s.consent_status = 'granted' ORDER BY s.updated_at DESC LIMIT 50"
       ).bind(account.id,identityPrincipal(identity)));
-      addQuery('ownedAds', env.DB.prepare("SELECT DISTINCT c.id, c.content_type AS contentType, c.title, c.subtitle, c.status, c.payload_json AS payloadJson, c.updated_at AS updatedAt FROM admin_content_records c JOIN payment_orders o ON COALESCE(NULLIF(json_extract(o.metadata_json,'$.contentRecordId'),''), 'ad-order-' || o.id)=c.id WHERE o.account_id=? AND o.product_type='doctor_ad' AND o.status IN ('paid','awaiting_payment') AND c.content_type IN ('doctor_job','medical_job') ORDER BY c.updated_at DESC LIMIT 200").bind(account.id));
+      addQuery('ownedAds', env.DB.prepare("SELECT DISTINCT c.id, c.content_type AS contentType, c.title, c.subtitle, c.status, c.payload_json AS payloadJson, c.updated_at AS updatedAt FROM admin_content_records c JOIN payment_orders o ON COALESCE(NULLIF(json_extract(o.metadata_json,'$.contentRecordId'),''), 'ad-order-' || o.id)=c.id WHERE o.account_id=? AND o.product_type='doctor_ad' AND o.status IN ('paid','pending_review','awaiting_payment') AND c.content_type IN ('doctor_job','medical_job') ORDER BY c.updated_at DESC LIMIT 200").bind(account.id));
     }
     // Legacy ownership is independent of a newly fabricated payment order.
     // Both immutable account ID and credential principal must match server-imported metadata.
-    if ((account.role === 'hospital' || isAdmin)) addQuery('migratedAds', env.DB.prepare("SELECT c.id,c.title,c.subtitle,c.status,c.payload_json AS payloadJson FROM admin_content_records c WHERE c.content_type IN ('doctor_job','medical_job') AND lower(c.created_by)=? AND json_extract(c.payload_json,'$.migration.ownerMapping.accountId')=? AND json_extract(c.payload_json,'$.migration.ownerMapping.bindingStatus')='protected-account-linked' AND NOT EXISTS (SELECT 1 FROM payment_orders o WHERE o.account_id=? AND COALESCE(NULLIF(json_extract(o.metadata_json,'$.contentRecordId'),''),'ad-order-' || o.id)=c.id AND o.status IN ('paid','awaiting_payment')) ORDER BY c.created_at DESC LIMIT 200").bind(identityPrincipal(identity),account.id,account.id));
+    if ((account.role === 'hospital' || isAdmin)) addQuery('migratedAds', env.DB.prepare("SELECT c.id,c.title,c.subtitle,c.status,c.payload_json AS payloadJson FROM admin_content_records c WHERE c.content_type IN ('doctor_job','medical_job') AND lower(c.created_by)=? AND json_extract(c.payload_json,'$.migration.ownerMapping.accountId')=? AND json_extract(c.payload_json,'$.migration.ownerMapping.bindingStatus')='protected-account-linked' AND NOT EXISTS (SELECT 1 FROM payment_orders o WHERE o.account_id=? AND COALESCE(NULLIF(json_extract(o.metadata_json,'$.contentRecordId'),''),'ad-order-' || o.id)=c.id AND o.status IN ('paid','pending_review','awaiting_payment')) ORDER BY c.created_at DESC LIMIT 200").bind(identityPrincipal(identity),account.id,account.id));
     const queryResults = await env.DB.batch(queryStatements);
     const resultsByName = new Map(queryNames.map((name, index) => [name, queryResults[index] || { results:[] }]));
     const rows = name => resultsByName.get(name)?.results || [];
@@ -1936,7 +1937,7 @@ async function memberCenterApi(request, env) {
       const owned = await env.DB.prepare(
         "SELECT c.id, c.content_type AS contentType, c.status, c.payload_json AS payloadJson " +
         "FROM admin_content_records c JOIN payment_orders o ON COALESCE(NULLIF(json_extract(o.metadata_json,'$.contentRecordId'),''), 'ad-order-' || o.id)=c.id " +
-        "WHERE c.id=? AND o.account_id=? AND o.product_type='doctor_ad' AND o.status IN ('paid','awaiting_payment') AND c.content_type IN ('doctor_job','medical_job') LIMIT 1"
+        "WHERE c.id=? AND o.account_id=? AND o.product_type='doctor_ad' AND o.status IN ('paid','pending_review','awaiting_payment') AND c.content_type IN ('doctor_job','medical_job') LIMIT 1"
       ).bind(contentRecordId, account.id).first();
       if (!owned) return json({ error:'본인 결제 공고에서 수정할 항목을 찾을 수 없습니다.' }, 404);
       const source = body.content && typeof body.content === 'object' ? body.content : {};
@@ -2242,7 +2243,20 @@ async function savedJobsApi(request, env) {
   const kind = new URL(request.url).searchParams.get('kind') === 'talent' ? 'talent' : 'job';
   if (request.method === 'GET') {
     const rows = await env.DB.prepare('SELECT job_id AS jobId FROM saved_jobs WHERE account_id = ? AND kind = ? ORDER BY created_at DESC').bind(account.id, kind).all();
-    return json({ signedIn:true, saved:(rows.results || []).map(r => r.jobId) });
+    const savedIds = (rows.results || []).map(r => r.jobId);
+    // 병원이 결제해 올린 공고는 화면의 기본 목록에 없으므로 제목을 함께 내려준다.
+    let items = [];
+    const lookupIds = kind === 'job' ? savedIds.slice(0,90) : [];
+    // 화면의 공고 ID는 'admin-' 접두어가 붙어 저장된다.
+    const recordIdOf = id => String(id).startsWith('admin-') ? String(id).slice(6) : String(id);
+    if (lookupIds.length) {
+      try {
+        const found = await env.DB.prepare("SELECT id, title, subtitle FROM admin_content_records WHERE status='published' AND content_type IN ('doctor_job','medical_job') AND id IN (" + lookupIds.map(() => '?').join(',') + ')').bind(...lookupIds.map(recordIdOf)).all();
+        const byId = new Map((found.results || []).map(r => [r.id, r]));
+        items = lookupIds.filter(id => byId.has(recordIdOf(id))).map(id => ({ jobId:id, title:byId.get(recordIdOf(id)).title || '', subtitle:byId.get(recordIdOf(id)).subtitle || '' }));
+      } catch {}
+    }
+    return json({ signedIn:true, saved:savedIds, items });
   }
   if (request.method === 'POST') {
     if (!sameOrigin(request)) return json({ error:'허용되지 않은 요청입니다.' }, 403);
@@ -2926,6 +2940,17 @@ async function paymentApproveApi(request, env) {
     return json({approved:false,status:order.status,orderNumber:oid,canResume,
       message:canResume ? '아직 결제가 완료되지 않았습니다. 같은 주문의 결제창을 다시 열어 진행해주세요.'
         : '결제 결과를 확인 중이거나 재개할 수 없는 주문입니다. 추가 결제 없이 결제 내역을 확인해주세요.'});
+  }
+  // 재구매 주문은 승인 직전에 다시 확인한다. 같은 공고의 다른 재구매가 먼저 결제돼
+  // 이미 다시 노출 중이면 PG 승인을 요청하지 않는다(중복 결제 방지).
+  const renewalTargetId = String(parseJsonObject(order.metadataJson)?.renewalContentId || '');
+  if (renewalTargetId) {
+    const renewalTarget = await env.DB.prepare('SELECT payload_json AS payloadJson FROM admin_content_records WHERE id=?').bind(renewalTargetId).first();
+    const otherPaid = await env.DB.prepare("SELECT 1 AS found FROM payment_orders p WHERE p.id<>? AND p.account_id=? AND p.status IN ('paid','partially_refunded') AND json_extract(p.metadata_json,'$.renewalContentId')=? AND p.paid_at>=(SELECT created_at FROM payment_orders WHERE id=?) LIMIT 1").bind(order.id,order.accountId,renewalTargetId,order.id).first();
+    if (otherPaid || (renewalTarget && !isAdExposureExpired(parseJsonObject(renewalTarget.payloadJson) || {}))) {
+      const duplicateMessage = '이 공고는 이미 다른 주문으로 재구매가 완료됐습니다. 추가 결제 없이 결제 내역을 확인해주세요.';
+      return fromPgForm ? pgRedirect('failed', oid, duplicateMessage) : json({ approved:false, status:order.status, orderNumber:oid, error:duplicateMessage }, 409);
+    }
   }
   // Batch is atomic: changes() gates capture/event inserts on the single winning status update.
   const captureOrder = async (provider, tid, metadataJson) => {

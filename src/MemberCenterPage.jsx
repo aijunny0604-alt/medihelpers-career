@@ -350,14 +350,17 @@ export default function MemberCenterPage({ route, qa, auth, onNavigate = (path) 
   // 그대로 객체처럼 렌더하면 제목이 빈칸이 되고 링크가 /jobs?open=undefined로 깨지므로,
   // 여기서 문자열 jobId를 data.js의 공고와 매칭해 제목·과·지역을 붙인다.
   const [savedJobIds, setSavedJobIds] = useState([]);
+  const [savedJobItems, setSavedJobItems] = useState([]);
   useEffect(() => {
     if (qa.active) return;
     setSavedJobIds([]);
+    setSavedJobItems([]);
     if (auth?.status !== 'member') return;
     fetch('/api/saved-jobs', { credentials: 'same-origin', headers: { accept: 'application/json' } })
       .then((response) => response.ok ? response.json() : null)
       .then((data) => {
         if (!data?.saved) return;
+        setSavedJobItems(Array.isArray(data.items) ? data.items : []);
         // 문자열 배열/객체 배열 어느 쪽이 와도 jobId 문자열 목록으로 정규화.
         setSavedJobIds(data.saved.map((s) => (typeof s === 'string' ? s : (s?.jobId || s?.id))).filter(Boolean));
       })
@@ -367,8 +370,12 @@ export default function MemberCenterPage({ route, qa, auth, onNavigate = (path) 
     const found = jobs.find((j) => String(j.id) === String(id));
     return found
       ? { jobId: String(found.id), title: found.title, dept: found.dept, region: found.region }
-      : { jobId: String(id), title: '', dept: '', region: '' };
-  }), [savedJobIds]);
+      : (() => {
+        // 병원이 결제해 올린 공고는 서버가 내려준 제목을 쓴다.
+        const live = savedJobItems.find((j) => String(j.jobId) === String(id));
+        return { jobId: String(id), title: live?.title || '', dept: live?.subtitle || '', region: '' };
+      })();
+  }), [savedJobIds, savedJobItems]);
 
   const role = accountState.isAdmin ? (tab === 'resume' ? 'doctor' : 'hospital') : accountState.role;
   const demo = role === 'hospital' ? hospitalDemo : doctorDemo;
@@ -422,15 +429,17 @@ export default function MemberCenterPage({ route, qa, auth, onNavigate = (path) 
     .map((item) => {
       const adStatus = item.adStatus || '';
       const terminalStatus = ({refunded:'환불',cancelled:'취소',failed:'결제 실패',pending_review:'결제 대기',awaiting_payment:'결제 대기'})[item.status];
-      const status = terminalStatus || (adStatus === 'published' && item.status === 'paid'
+      // 부분 환불은 결제가 유지된 상태이므로 결제 완료와 같은 기준으로 노출 상태를 보여준다.
+      const paidLike = item.status === 'paid' || item.status === 'partially_refunded';
+      const status = terminalStatus || (adStatus === 'published' && paidLike
         ? (exposureRemainingLabel(item.exposure?.end, '노출 중') === '노출 종료' ? '노출 종료' : '노출 중')
         : adStatus === 'draft'
-          ? (item.status === 'paid' ? '게시 준비 중' : '결제 대기')
+          ? (paidLike ? '게시 준비 중' : '결제 대기')
           : adStatus === 'hidden'
             ? '노출 종료'
             : adStatus === 'closed'
               ? '노출 종료'
-              : ({ pending_review:'결제 대기', awaiting_payment:'결제 대기', failed:'결제 실패', cancelled:'취소', refunded:'환불' })[item.status] || '공고 확인 필요');
+              : ({ pending_review:'결제 대기', awaiting_payment:'결제 대기', failed:'결제 실패', cancelled:'취소', refunded:'환불', partially_refunded:'부분 환불' })[item.status] || '공고 확인 필요');
       return {
         id: item.orderNumber,
         productId:item.productId,
@@ -502,7 +511,7 @@ export default function MemberCenterPage({ route, qa, auth, onNavigate = (path) 
     const {total, supply, tax} = paymentAmounts(item);
     const refundPending = Number(item.refundPending || 0) > 0;
     // 환불 요청 접수 후에는 상태를 '환불 요청 중'으로 보여주고 재요청 버튼을 숨긴다(중복 요청 방지).
-    const label = refundPending ? '환불 요청 중' : (({ paid:'결제 완료', pending:'결제 대기', pending_review:'결제 확인 대기', awaiting_payment:'결제 대기', failed:'결제 실패', canceled:'취소', cancelled:'취소', refunded:'환불 완료', partially_refunded:'부분 환불' })[item.status] || '상태 확인 필요');
+    const label = refundPending ? '환불 요청 중' : (({ paid:'결제 완료', pending:'결제 대기', pending_review:'결제 대기', awaiting_payment:'결제 대기', failed:'결제 실패', canceled:'취소', cancelled:'취소', refunded:'환불 완료', partially_refunded:'부분 환불' })[item.status] || '상태 확인 필요');
     return { creditUsage:item.creditUsage, id:item.orderNumber, item:item.productName, amount:total === null ? '확인 필요' : `${total.toLocaleString('ko-KR')}원`, date:koreanDate(item.paidAt || item.createdAt), status:label, rawStatus:item.status, refundable:['paid','partially_refunded'].includes(item.status) && !refundPending, refundedAmount:Number(item.refundedAmount||0), total, supply, tax, method:item.paymentMethod || '카드', customerName:item.customerName || '' };
   });
   const paidTotal = serverData.orders.filter((item) => item.status === 'paid').reduce((sum, item) => sum + Number(item.totalAmount || 0), 0);

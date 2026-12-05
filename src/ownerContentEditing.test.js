@@ -23,7 +23,7 @@ test('server checks the logged-in hospital account and paid order before an upda
   assert.match(branch, /account\.role !== 'hospital'/);
   assert.match(branch, /o\.account_id=\?/);
   assert.match(branch, /o\.product_type='doctor_ad'/);
-  assert.match(branch, /o\.status IN \('paid','awaiting_payment'\)/);
+  assert.match(branch, /o\.status IN \('paid','pending_review','awaiting_payment'\)/);
   assert.match(branch, /c\.content_type IN \('doctor_job','medical_job'\)/);
   assert.match(branch, /UPDATE admin_content_records SET title=\?, subtitle=\?, payload_json=\?, updated_by=\?/);
 });
